@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22.16, 24]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Validate server.json & package metadata
+        if: matrix.node == 24
+        run: |
+          node -e "
+            const pkg = require('./package.json');
+            const srv = require('./server.json');
+            if (pkg.version !== srv.version || pkg.version !== srv.packages[0].version) {
+              throw new Error('Version mismatch between package.json and server.json');
+            }
+            if (pkg.mcpName !== srv.name) {
+              throw new Error('package.json mcpName must match server.json name');
+            }
+            if (pkg.name !== srv.packages[0].identifier) {
+              throw new Error('package.json name must match server.json packages[0].identifier');
+            }
+          "
+          curl -sL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+          ./mcp-publisher validate
+
+  audit:
+    runs-on: ubuntu-latest
+    # The feature audit exercises every engine, every option and every error
+    # path. It is not skipped when a database is missing — it fails.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: difftest
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: difftest
+        ports:
+          - 53306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -ptest"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:audit
+        env:
+          DATAPARITY_TEST_PG: postgres://postgres:test@localhost:55432/difftest
+          DATAPARITY_TEST_MYSQL_HOST: 127.0.0.1
+          DATAPARITY_TEST_MYSQL_PORT: 53306
+          DATAPARITY_TEST_MYSQL_USER: root
+          DATAPARITY_TEST_MYSQL_PASSWORD: test
+          DATAPARITY_TEST_MYSQL_DB: difftest
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: difftest
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: difftest
+        ports:
+          - 53306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -ptest"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Run the integration suite
+        run: |
+          output=$(npm run test:integration 2>&1) || { echo "$output"; exit 1; }
+          echo "$output"
+          if echo "$output" | grep -qE '[0-9]+ skipped'; then
+            echo "::error::Integration tests were skipped. The databases were not reachable."
+            exit 1
+          fi
+        env:
+          DATAPARITY_TEST_PG: postgres://postgres:test@localhost:55432/difftest
+          DATAPARITY_TEST_MYSQL_HOST: 127.0.0.1
+          DATAPARITY_TEST_MYSQL_PORT: 53306
+          DATAPARITY_TEST_MYSQL_USER: root
+          DATAPARITY_TEST_MYSQL_PASSWORD: test
+          DATAPARITY_TEST_MYSQL_DB: difftest

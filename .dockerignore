@@ -1,0 +1,17 @@
+node_modules
+dist
+coverage
+docker-dist
+test
+scripts
+assets
+docs
+.git
+.github
+.agents
+.claude
+.env
+.env.*
+*.log
+*.tar
+
