@@ -67,7 +67,7 @@
     "zod": "^4.6.7"
   },
   "optionalDependencies": {
-    "@duckdb/node-api": "^1.5.6-r.1"
+    "@duckdb/node-api": "^2.0.0-r.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.15",
